@@ -6,9 +6,8 @@ from google import genai
 from ingest import build_chunks
 from retrieve import build_index, retrieve
 
-load_dotenv()  # reads your key from the .env file
+load_dotenv() 
 
-# If you get a "model not found" error, check AI Studio's docs for a current model name
 MODEL_NAME = "gemini-3.5-flash"
 
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
@@ -30,12 +29,39 @@ QUESTION: {question}
 ANSWER:"""
 
 
-def answer(question, index, chunks, k=4):
-    results = retrieve(question, index, chunks, k=k)
-    prompt = build_prompt(question, results)
+def rewrite_question(question, history):
+    """Turn a follow-up like 'give an example of that' into a standalone question."""
+    if not history:
+        return question
+
+    recent = history[-4:]
+    convo = "\n".join(
+        f"{m['role'].capitalize()}: {m['content'][:300]}" for m in recent
+    )
+    prompt = f"""Below is a conversation about a document. Rewrite the FINAL QUESTION as a fully standalone question.
+- Replace words like "it", "that", "this", "they" with the specific topic they refer to.
+- If "that" is unclear, pick the main topic of the last Assistant message.
+- Keep it short and keep key terms from the conversation.
+- If the question is already standalone, return it unchanged.
+Return only the rewritten question, nothing else.
+
+CONVERSATION:
+{convo}
+
+FINAL QUESTION: {question}
+
+STANDALONE QUESTION:"""
+    response = client.models.generate_content(model=MODEL_NAME, contents=prompt)
+    return response.text.strip()
+
+
+def answer(question, index, chunks, history=None, k=4):
+    standalone = rewrite_question(question, history)
+    print(f"[Rewritten question] {standalone}")  # shows in the terminal
+    results = retrieve(standalone, index, chunks, k=k)
+    prompt = build_prompt(standalone, results)
     response = client.models.generate_content(model=MODEL_NAME, contents=prompt)
     return response.text, results
-
 
 if __name__ == "__main__":
     chunks = build_chunks("sample.pdf")
